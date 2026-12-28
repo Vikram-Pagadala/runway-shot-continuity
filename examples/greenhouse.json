@@ -1,0 +1,10 @@
+{
+  "title": "Morning in the greenhouse",
+  "aspect": "16:9",
+  "scenes": [{"id": "greenhouse", "name": "Greenhouse"}, {"id": "desk", "name": "Potting desk"}],
+  "shots": [
+    {"id": "s01", "scene": "greenhouse", "start_ms": 0, "duration_ms": 5000, "aspect": "16:9", "transition": "cut", "start_frame": "f01", "end_frame": "f02", "description": "Wide view, morning light crosses the glass."},
+    {"id": "s02", "scene": "greenhouse", "start_ms": 5000, "duration_ms": 5000, "aspect": "1920:1080", "transition": "match", "start_frame": "f02", "end_frame": "f03", "description": "Slow dolly toward the leaves."},
+    {"id": "s03", "scene": "desk", "start_ms": 10000, "duration_ms": 5000, "aspect": "16:9", "transition": "cut", "start_frame": "f04", "end_frame": "f05", "description": "Hands pot a seedling in a clay pot."}
+  ]
+}
