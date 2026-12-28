@@ -133,7 +133,8 @@ def validate(plan):
 def unused_scene_ids(plan, rows):
     """Return declared scene IDs not referenced by any validated shot."""
     used = {row["scene"] for row in rows}
-    return [scene["id"] for scene in plan["scenes"] if scene["id"] not in used]
+    declared = (identifier(scene["id"], "scene.id") for scene in plan["scenes"])
+    return [scene_id for scene_id in declared if scene_id not in used]
 
 
 def spreadsheet_safe(value):

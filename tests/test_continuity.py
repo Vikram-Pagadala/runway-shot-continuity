@@ -116,16 +116,25 @@ class ContinuityTests(unittest.TestCase):
 
     def test_unused_scene_warning_does_not_pollute_export_stdout(self):
         plan = copy.deepcopy(self.plan)
+        plan["scenes"][0]["id"] = " greenhouse "
         plan["scenes"].extend([
-            {"id": "unused-a", "name": "Unused A"},
+            {"id": " unused-a ", "name": "Unused A"},
             {"id": "unused-b", "name": "Unused B"},
         ])
+        _, _, rows = validate(plan)
+        self.assertEqual(unused_scene_ids(plan, rows), ["unused-a", "unused-b"])
+
         with tempfile.TemporaryDirectory() as d:
             path = Path(d) / "plan.json"
             path.write_text(json.dumps(plan))
             warning = "Warning: scenes never used by any shot: unused-a, unused-b\n"
             for output_format in ("summary", "csv", "markdown"):
                 with self.subTest(output_format=output_format):
+                    baseline = subprocess.run(
+                        [sys.executable, str(ROOT / "shot_continuity.py"), str(FIXTURE),
+                         "--format", output_format],
+                        capture_output=True, text=True,
+                    )
                     run = subprocess.run(
                         [sys.executable, str(ROOT / "shot_continuity.py"), str(path),
                          "--format", output_format],
@@ -133,7 +142,7 @@ class ContinuityTests(unittest.TestCase):
                     )
                     self.assertEqual(run.returncode, 0)
                     self.assertEqual(run.stderr, warning)
-                    self.assertNotIn("Warning:", run.stdout)
+                    self.assertEqual(run.stdout, baseline.stdout)
 
     def test_cli_csv(self):
         run = subprocess.run([sys.executable, str(ROOT / "shot_continuity.py"), str(FIXTURE),
