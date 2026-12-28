@@ -1,0 +1,7 @@
+__pycache__/
+*.py[cod]
+.venv/
+handoff.csv
+handoff.md
+prompt-cards.txt
+prompt-cards.json
