@@ -8,7 +8,7 @@ import sys
 import tempfile
 import unittest
 
-from shot_continuity import InvalidPlan, validate, as_csv, as_markdown
+from shot_continuity import InvalidPlan, validate, as_csv, as_markdown, unused_scene_ids
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "examples" / "greenhouse.json"
@@ -29,6 +29,18 @@ class ContinuityTests(unittest.TestCase):
         self.assertEqual([r["end_ms"] for r in rows], [5000, 10000, 15000])
         self.assertEqual(rows[1]["aspect"], "16:9")
         self.assertEqual(rows[1]["transition"], "match")
+
+    def test_unused_scene_ids_are_reported_without_flagging_used_scenes(self):
+        self.plan["scenes"].extend([
+            {"id": "unused-a", "name": "Unused A"},
+            {"id": "unused-b", "name": "Unused B"},
+        ])
+        _, _, rows = validate(self.plan)
+        self.assertEqual(unused_scene_ids(self.plan, rows), ["unused-a", "unused-b"])
+
+    def test_no_unused_scenes(self):
+        _, _, rows = validate(self.plan)
+        self.assertEqual(unused_scene_ids(self.plan, rows), [])
 
     def test_gap(self):
         self.check_failure("timeline gap", lambda p: p["shots"][1].update(start_ms=5001))
@@ -93,6 +105,7 @@ class ContinuityTests(unittest.TestCase):
         cmd = [sys.executable, str(ROOT / "shot_continuity.py"), str(FIXTURE)]
         run = subprocess.run(cmd, capture_output=True, text=True)
         self.assertEqual((run.returncode, run.stdout), (0, "Valid: 3 shots, duration 15000 ms, aspect 16:9\n"))
+        self.assertEqual(run.stderr, "")
         with tempfile.TemporaryDirectory() as d:
             bad = Path(d) / "bad.json"
             bad.write_text('{"title":"a","title":"b"}')
@@ -100,6 +113,36 @@ class ContinuityTests(unittest.TestCase):
             self.assertEqual(run.returncode, 1)
             self.assertIn("duplicate JSON key", run.stderr)
             self.assertEqual(run.stdout, "")
+
+    def test_unused_scene_warning_does_not_pollute_export_stdout(self):
+        plan = copy.deepcopy(self.plan)
+        plan["scenes"][0]["id"] = " greenhouse "
+        plan["scenes"].extend([
+            {"id": " unused-a ", "name": "Unused A"},
+            {"id": "unused-b", "name": "Unused B"},
+        ])
+        _, _, rows = validate(plan)
+        self.assertEqual(unused_scene_ids(plan, rows), ["unused-a", "unused-b"])
+
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "plan.json"
+            path.write_text(json.dumps(plan))
+            warning = "Warning: scenes never used by any shot: unused-a, unused-b\n"
+            for output_format in ("summary", "csv", "markdown"):
+                with self.subTest(output_format=output_format):
+                    baseline = subprocess.run(
+                        [sys.executable, str(ROOT / "shot_continuity.py"), str(FIXTURE),
+                         "--format", output_format],
+                        capture_output=True, text=True,
+                    )
+                    run = subprocess.run(
+                        [sys.executable, str(ROOT / "shot_continuity.py"), str(path),
+                         "--format", output_format],
+                        capture_output=True, text=True,
+                    )
+                    self.assertEqual(run.returncode, 0)
+                    self.assertEqual(run.stderr, warning)
+                    self.assertEqual(run.stdout, baseline.stdout)
 
     def test_cli_csv(self):
         run = subprocess.run([sys.executable, str(ROOT / "shot_continuity.py"), str(FIXTURE),

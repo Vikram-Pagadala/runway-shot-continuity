@@ -130,6 +130,13 @@ def validate(plan):
     return title, ratio, rows
 
 
+def unused_scene_ids(plan, rows):
+    """Return declared scene IDs not referenced by any validated shot."""
+    used = {row["scene"] for row in rows}
+    declared = (identifier(scene["id"], "scene.id") for scene in plan["scenes"])
+    return [scene_id for scene_id in declared if scene_id not in used]
+
+
 def spreadsheet_safe(value):
     # Spreadsheet applications may interpret CSV cells as formulas.
     if isinstance(value, str) and value.lstrip().startswith(("=", "+", "-", "@")):
@@ -172,7 +179,14 @@ def main(argv=None):
     parser.add_argument("--format", choices=("summary", "csv", "markdown"), default="summary")
     args = parser.parse_args(argv)
     try:
-        title, ratio, rows = validate(read_plan(args.plan))
+        plan = read_plan(args.plan)
+        title, ratio, rows = validate(plan)
+        unused = unused_scene_ids(plan, rows)
+        if unused:
+            print(
+                "Warning: scenes never used by any shot: " + ", ".join(unused),
+                file=sys.stderr,
+            )
         if args.format == "csv":
             output = as_csv(rows)
         elif args.format == "markdown":
