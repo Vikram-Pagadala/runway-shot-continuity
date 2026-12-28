@@ -34,7 +34,7 @@ Copy the original greenhouse example and edit the JSON in a text editor. A plan 
 - `start_frame`, `end_frame`: labels (not paths or actual media); use letters, numbers, underscores and hyphens.
 - `description`: editorial direction. It is not executed.
 
-Fix the first invalid entry reported on stderr, run the check again, then export CSV for a spreadsheet or Markdown for a pull request. Exit status: 0 = validated/output produced; 1 = invalid plan or unreadable file; 2 = CLI usage error.
+By default the check stops at the first invalid entry. To see independent problems together, run `python shot_continuity.py examples/greenhouse.json --collect-errors`. Diagnostics go to stderr and identify the field (for example, `shots[1].duration_ms`). A missing or invalid time does not imply a gap in the next shot. Malformed JSON is still a single read error, and invalid plans never produce a partial export. Exit status: 0 = validated/output produced; 1 = invalid plan or unreadable file; 2 = CLI usage error.
 
 Generated CSV protects formula-leading text with an apostrophe; import as text when working with untrusted data. Markdown escapes metacharacters. All input/output is local; the program never reads the named frame labels, fetches assets, or executes a description.
 
