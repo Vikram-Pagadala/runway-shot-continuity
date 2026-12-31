@@ -11,6 +11,11 @@ ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "examples" / "greenhouse.json"
 
 
+def run_cli(path, *args):
+    return subprocess.run([sys.executable, str(ROOT / "shot_continuity.py"), str(path), *args],
+                          capture_output=True, text=True)
+
+
 class CollectErrorsTests(unittest.TestCase):
     def setUp(self):
         self.plan = json.loads(FIXTURE.read_text(encoding="utf-8"))
@@ -65,21 +70,45 @@ class CollectErrorsTests(unittest.TestCase):
         ])
 
     def test_cli_exports_and_status_codes(self):
-        def run(path, *args):
-            return subprocess.run([sys.executable, str(ROOT / "shot_continuity.py"), str(path), *args],
-                                  capture_output=True, text=True)
         for fmt in ("summary", "csv", "markdown"):
-            plain = run(FIXTURE, "--format", fmt)
-            combined = run(FIXTURE, "--collect-errors", "--format", fmt)
+            plain = run_cli(FIXTURE, "--format", fmt)
+            combined = run_cli(FIXTURE, "--collect-errors", "--format", fmt)
             self.assertEqual((combined.returncode, combined.stdout, combined.stderr), (0, plain.stdout, ""))
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "bad.json"
             path.write_text('{"title":"","aspect":"none","scenes":[],"shots":[]}', encoding="utf-8")
-            invalid = run(path, "--collect-errors", "--format", "csv")
+            invalid = run_cli(path, "--collect-errors", "--format", "csv")
             self.assertEqual((invalid.returncode, invalid.stdout), (1, ""))
             self.assertEqual(len(invalid.stderr.splitlines()), 4)
             path.write_text("{", encoding="utf-8")
-            malformed = run(path, "--collect-errors")
+            malformed = run_cli(path, "--collect-errors")
             self.assertEqual((malformed.returncode, malformed.stdout), (1, ""))
             self.assertEqual(len(malformed.stderr.splitlines()), 1)
-            self.assertEqual(run(path, "--collect-errors", "--format", "mp4").returncode, 2)
+            self.assertEqual(run_cli(path, "--collect-errors", "--format", "mp4").returncode, 2)
+
+    def test_collect_errors_with_unused_scene_warning(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "plan.json"
+            self.plan["scenes"][0]["id"] = " greenhouse "
+            self.plan["shots"][0]["scene"] = " greenhouse "
+            self.plan["scenes"].append({"id": " unused ", "name": "Not filmed"})
+            path.write_text(json.dumps(self.plan), encoding="utf-8")
+            for fmt in ("summary", "csv", "markdown"):
+                with self.subTest(valid=True, fmt=fmt):
+                    baseline = run_cli(FIXTURE, "--format", fmt)
+                    combined = run_cli(path, "--collect-errors", "--format", fmt)
+                    self.assertEqual(combined.returncode, 0)
+                    self.assertEqual(combined.stdout, baseline.stdout)
+                    self.assertEqual(combined.stderr, "Warning: scenes never used by any shot: unused\n")
+
+            self.plan["shots"][0]["duration_ms"] = 0
+            self.plan["shots"][2]["description"] = ""
+            path.write_text(json.dumps(self.plan), encoding="utf-8")
+            for fmt in ("summary", "csv", "markdown"):
+                with self.subTest(valid=False, fmt=fmt):
+                    invalid = run_cli(path, "--collect-errors", "--format", fmt)
+                    self.assertEqual((invalid.returncode, invalid.stdout), (1, ""))
+                    self.assertEqual(invalid.stderr.splitlines(), [
+                        "Invalid: shots[0].duration_ms: expected integer >= 1",
+                        "shots[2].description: expected non-empty text",
+                    ])
