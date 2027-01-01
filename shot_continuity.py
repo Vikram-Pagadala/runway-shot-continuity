@@ -75,58 +75,113 @@ def fields(obj, expected, context):
         raise InvalidPlan(f"{context}: missing {sorted(missing)}; unknown {sorted(unknown)}")
 
 
-def validate(plan):
-    fields(plan, {"title", "aspect", "scenes", "shots"}, "plan")
-    title = string(plan["title"], "title")
-    ratio = aspect(plan["aspect"], "aspect")
-    if not isinstance(plan["scenes"], list) or not plan["scenes"]:
-        raise InvalidPlan("scenes: expected non-empty array")
+def validate(plan, *, collect_errors=False):
+    errors = []
+
+    def problem(path, message, field=None):
+        # Keep the original first-error messages in the default mode.
+        if field is not None and collect_errors:
+            path = f"{path}.{field}"
+        message = f"{path}: {message}"
+        if not collect_errors:
+            raise InvalidPlan(message)
+        errors.append(message)
+
+    def object_fields(obj, expected, path):
+        if not collect_errors:
+            fields(obj, expected, path)
+            return obj
+        if not isinstance(obj, dict):
+            problem(path, "expected object")
+            return {}
+        for key in sorted(expected - obj.keys()):
+            problem(path, "missing field", key)
+        for key in sorted(obj.keys() - expected):
+            problem(path, "unknown field", key)
+        return obj
+
+    def value(obj, key, check, path="", *args):
+        if key not in obj:
+            return None  # fields() already diagnosed this
+        try:
+            return check(obj[key], f"{path}.{key}" if path else key, *args)
+        except InvalidPlan as exc:
+            if not collect_errors:
+                raise
+            errors.append(str(exc))
+            return None
+
+    def items(key):
+        if key not in plan:
+            return []
+        if not isinstance(plan[key], list) or not plan[key]:
+            problem(key, "expected non-empty array")
+            return []
+        return plan[key]
+
+    plan = object_fields(plan, {"title", "aspect", "scenes", "shots"}, "plan")
+    title = value(plan, "title", string)
+    ratio = value(plan, "aspect", aspect)
     scenes = {}
-    for i, scene in enumerate(plan["scenes"]):
-        context = f"scenes[{i}]"
-        fields(scene, {"id", "name"}, context)
-        key = identifier(scene["id"], context + ".id")
-        if key in scenes:
-            raise InvalidPlan(f"{context}: duplicate scene {key}")
-        scenes[key] = string(scene["name"], context + ".name")
-    if not isinstance(plan["shots"], list) or not plan["shots"]:
-        raise InvalidPlan("shots: expected non-empty array")
+    scene_items = items("scenes")
+    scene_ids_complete = bool(scene_items)
+    for i, scene in enumerate(scene_items):
+        path = f"scenes[{i}]"
+        scene = object_fields(scene, {"id", "name"}, path)
+        key = value(scene, "id", identifier, path)
+        if key is None:
+            # A missing or invalid declaration can't identify reference errors.
+            scene_ids_complete = False
+        elif key in scenes:
+            problem(path, f"duplicate scene {key}", "id")
+        name = value(scene, "name", string, path)
+        if key is not None:
+            scenes[key] = name
+
     rows, seen = [], set()
     expected_start = 0
-    for i, shot in enumerate(plan["shots"]):
-        context = f"shots[{i}]"
-        fields(shot, SHOT_FIELDS, context)
-        row = {field: string(shot[field], f"{context}.{field}")
-               for field in ("description", "transition")}
-        for field in ("id", "scene", "start_frame", "end_frame"):
-            row[field] = identifier(shot[field], f"{context}.{field}")
-        if row["id"] in seen:
-            raise InvalidPlan(f"{context}: duplicate shot {row['id']}")
-        seen.add(row["id"])
-        if row["scene"] not in scenes:
-            raise InvalidPlan(f"{context}: unknown scene {row['scene']}")
-        row["scene_name"] = scenes[row["scene"]]
-        row["aspect"] = aspect(shot["aspect"], context + ".aspect")
-        if row["aspect"] != ratio:
-            raise InvalidPlan(f"{context}: aspect mismatch ({row['aspect']} vs {ratio})")
-        row["start_ms"] = integer(shot["start_ms"], context + ".start_ms", 0)
-        row["duration_ms"] = integer(shot["duration_ms"], context + ".duration_ms", 1)
-        if row["start_ms"] != expected_start:
-            kind = "gap" if row["start_ms"] > expected_start else "overlap"
-            raise InvalidPlan(f"{context}: timeline {kind}; expected {expected_start} ms")
-        row["end_ms"] = row["start_ms"] + row["duration_ms"]
-        if row["transition"] not in {"cut", "match"}:
-            raise InvalidPlan(f"{context}: transition must be cut or match")
+    for i, shot in enumerate(items("shots")):
+        path = f"shots[{i}]"
+        shot = object_fields(shot, SHOT_FIELDS, path)
+        row = {key: value(shot, key, string, path) for key in ("description", "transition")}
+        for key in ("id", "scene", "start_frame", "end_frame"):
+            row[key] = value(shot, key, identifier, path)
+        if row["id"] is not None:
+            if row["id"] in seen:
+                problem(path, f"duplicate shot {row['id']}", "id")
+            seen.add(row["id"])
+        if row["scene"] is not None and scene_ids_complete and row["scene"] not in scenes:
+            problem(path, f"unknown scene {row['scene']}", "scene")
+        row["scene_name"] = scenes.get(row["scene"])
+        row["aspect"] = value(shot, "aspect", aspect, path)
+        if ratio is not None and row["aspect"] is not None and row["aspect"] != ratio:
+            problem(path, f"aspect mismatch ({row['aspect']} vs {ratio})", "aspect")
+        start = value(shot, "start_ms", integer, path, 0)
+        duration = value(shot, "duration_ms", integer, path, 1)
+        if start is not None and expected_start is not None and start != expected_start:
+            kind = "gap" if start > expected_start else "overlap"
+            problem(path, f"timeline {kind}; expected {expected_start} ms", "start_ms")
+        row["start_ms"], row["duration_ms"] = start, duration
+        row["end_ms"] = start + duration if start is not None and duration is not None else None
+        if row["transition"] is not None and row["transition"] not in {"cut", "match"}:
+            problem(path, "transition must be cut or match", "transition")
         if row["transition"] == "match":
-            if not rows:
-                raise InvalidPlan(f"{context}: first shot must use cut")
-            previous = rows[-1]
-            if previous["scene"] != row["scene"]:
-                raise InvalidPlan(f"{context}: match transition crosses scenes")
-            if previous["end_frame"] != row["start_frame"]:
-                raise InvalidPlan(f"{context}: match transition frame mismatch")
+            if i == 0:
+                problem(path, "first shot must use cut", "transition")
+            else:
+                previous = rows[-1]
+                if previous["scene"] in scenes and row["scene"] in scenes:
+                    if previous["scene"] != row["scene"]:
+                        problem(path, "match transition crosses scenes", "transition")
+                    elif (previous["end_frame"] is not None and row["start_frame"] is not None
+                          and previous["end_frame"] != row["start_frame"]):
+                        problem(path, "match transition frame mismatch", "start_frame")
+        # Keep the immediately preceding shot even when some of its fields are invalid.
+        # A later complete interval can supply the next boundary again.
         expected_start = row["end_ms"]
         rows.append(row)
+    if errors:
+        raise InvalidPlan("\n".join(errors))
     return title, ratio, rows
 
 
@@ -177,10 +232,12 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("plan", help="Local JSON shot plan")
     parser.add_argument("--format", choices=("summary", "csv", "markdown"), default="summary")
+    parser.add_argument("--collect-errors", action="store_true",
+                        help="List independent validation errors together on stderr")
     args = parser.parse_args(argv)
     try:
         plan = read_plan(args.plan)
-        title, ratio, rows = validate(plan)
+        title, ratio, rows = validate(plan, collect_errors=args.collect_errors)
         unused = unused_scene_ids(plan, rows)
         if unused:
             print(
